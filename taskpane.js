@@ -1173,14 +1173,19 @@ function zoom(f) {
 
 // zoom con CTRL+rotellina (o CTRL +/−) solo sul documento, non sul pannello
 function setupZoomInput() {
-  let lastFlip = 0;
+  let lastFlip = 0, axisLock = null;
   window.addEventListener("wheel", e => {
     if (!e.ctrlKey) {
       const v = $("viewer");
-      // con la rotellina/touchpad ci si muove solo in alto e in basso; a destra e sinistra solo con le barre
+      // un solo asse alla volta: su/giù oppure destra/sinistra, mai in diagonale
       if (v.contains(e.target) && (e.deltaX !== 0 || e.shiftKey)) {
         e.preventDefault();
-        if (!e.shiftKey && e.deltaY) v.scrollTop += e.deltaY;
+        const mul = (e.deltaMode === 1 ? 16 : 1) * 0.3, now2 = Date.now();
+        let dx = e.deltaX, dy = e.deltaY;
+        if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+        if (!axisLock || now2 - axisLock.t > 200) axisLock = { axis: Math.abs(dx) > Math.abs(dy) ? "x" : "y", t: now2 };
+        axisLock.t = now2;
+        if (axisLock.axis === "x") v.scrollLeft += dx * mul; else v.scrollTop += dy * mul;
         return;
       }
       if (!state.docId || !v.contains(e.target) || Math.abs(e.deltaY) < 1) return;
