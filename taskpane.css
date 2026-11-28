@@ -218,3 +218,6 @@ label.tbtn { cursor: pointer; display: inline-block; }
 .toolbar { padding: 3px 4px !important; gap: 4px !important; }
 .status:empty { display: none; }
 .status { padding: 2px 6px; min-height: 0 !important; }
+
+/* spazio a destra: il piccolo tasto "<" di Excel copre il bordo del pannello */
+.toolbar { padding-right: 30px !important; }
