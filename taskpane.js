@@ -186,6 +186,8 @@ function initUI() {
     if (fl.length) await saveIndex();
     refreshAll();
   });
+  try { $("cellfmt").value = localStorage.getItem("snipper.cellfmt") || "dec2"; } catch (e) { /* ok */ }
+  $("cellfmt").addEventListener("change", () => { try { localStorage.setItem("snipper.cellfmt", $("cellfmt").value); } catch (e) { /* ok */ } });
   try { $("autoopen").checked = localStorage.getItem("snipper.autoopen") !== "0"; } catch (e) { /* ok */ }
   $("autoopen").addEventListener("change", () => { try { localStorage.setItem("snipper.autoopen", $("autoopen").checked ? "1" : "0"); } catch (e) { /* ok */ } });
   setMode("snip");
@@ -1554,7 +1556,7 @@ async function onSnip(f, withCtrl) {
       } else {
         const formula = SnipLib.sumFormula(values);
         await advanceIfNeeded();
-        const addr = await writeToCell(formula, COL.sum, true);
+        const addr = await writeToCell(formula, COL.sum, true, undefined, cellFmtCode());
         const id = nextSnipId();
         await addLog([{ id, cell: addr, ...row }]);
         state.focusId = null; state.searchMarks = [];
@@ -1578,7 +1580,7 @@ async function onSnip(f, withCtrl) {
       addr = target; appended = r;
     } else {
       await advanceIfNeeded();
-      addr = await writeToCell(value, COL.snip);
+      addr = await writeToCell(value, COL.snip, false, undefined, isNum && /[.,]/.test(text) ? cellFmtCode() : null);
     }
     const id = nextSnipId();
     await addLog([{ id, cell: addr, type: "SNIP", page: state.page, ...f, text, value }]);
@@ -1816,11 +1818,17 @@ function closeResults() {
 // =====================================================================
 //  Excel: scrittura nelle celle e registro nascosto
 // =====================================================================
-async function writeToCell(value, color, isFormula, fontColor) {
+// formato numerico scelto nelle impostazioni (codici in inglese: Excel li mostra nella tua lingua, es. 6.000,15)
+function cellFmtCode() {
+  const v = $("cellfmt").value;
+  return v === "dec2" ? "#,##0.00" : v === "dec0" ? "#,##0" : null;
+}
+async function writeToCell(value, color, isFormula, fontColor, numFmt) {
   return Excel.run(async ctx => {
     const cell = ctx.workbook.getSelectedRange().getCell(0, 0);
     cell.load("address");
     if (isFormula) cell.formulas = [[value]]; else cell.values = [[value]];
+    if (numFmt) cell.numberFormat = [[numFmt]];
     cell.format.fill.color = color;
     cell.format.font.color = fontColor || "#000000";
     await ctx.sync();

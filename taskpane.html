@@ -8,7 +8,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-  <link rel="stylesheet" href="taskpane.css?v=33" />
+  <link rel="stylesheet" href="taskpane.css?v=34" />
 </head>
 <body>
   <input id="import" type="file" accept=".pdf,.png,.jpg,.jpeg" multiple hidden />
@@ -162,6 +162,13 @@
           <label><input type="checkbox" id="asnumber" checked /> converti in numero (importi utilizzabili nei calcoli)</label>
           <label><input type="checkbox" id="autoopen" checked /> apri lo snip cliccando la cella</label>
           <label><input type="checkbox" id="cellsearch" checked /> copia nella ricerca il contenuto della cella cliccata</label>
+          <label>Formato delle celle con importi:
+            <select id="cellfmt">
+              <option value="dec2">Migliaia e 2 decimali (es. 6.000,15)</option>
+              <option value="dec0">Migliaia, senza decimali (es. 6.000)</option>
+              <option value="none">Non cambiare (formato Generale)</option>
+            </select>
+          </label>
           <label>Lettura del valore:
             <select id="readmode">
               <option value="auto">Precisa: testo del PDF verificato con l'OCR sull'area (consigliata)</option>
@@ -204,11 +211,11 @@
 
   <div id="status" class="status">Pronto.</div>
 
-  <script src="snip-lib.js?v=33"></script>
-  <script src="folder-lib.js?v=33"></script>
-  <script src="text-lib.js?v=33"></script>
-  <script src="export-lib.js?v=33"></script>
-  <script src="zip-lib.js?v=33"></script>
-  <script src="taskpane.js?v=33"></script>
+  <script src="snip-lib.js?v=34"></script>
+  <script src="folder-lib.js?v=34"></script>
+  <script src="text-lib.js?v=34"></script>
+  <script src="export-lib.js?v=34"></script>
+  <script src="zip-lib.js?v=34"></script>
+  <script src="taskpane.js?v=34"></script>
 </body>
 </html>
