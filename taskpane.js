@@ -143,6 +143,8 @@ function initUI() {
   document.addEventListener("click", e => { if (!e.target.closest(".pop, #foldersbtn, #docbtn, #morebtn, #popimport")) closePops(); });
   $("pageinput").addEventListener("change", () => gotoPage(parseInt($("pageinput").value, 10) || 1));
   $("zoomfit").addEventListener("click", () => { state.zoom = 1; scheduleRender(); });
+  $("rotcw").addEventListener("click", () => rotateDoc(90));
+  $("rotccw").addEventListener("click", () => rotateDoc(-90));
   $("ocrcur").addEventListener("click", () => { const d = curDoc(); if (!d) return setStatus("Apri prima un documento.", "err"); closePops(); runOcr(d, pagesMissing(d).length ? "missing" : "all", state.page); });
   $("exportall").addEventListener("click", () => exportAll());
   $("dlorig").addEventListener("click", () => { const d = curDoc(); if (d) downloadOriginal(d); });
@@ -437,11 +439,23 @@ function itemsFromContent(tc, vp) {
   return out;
 }
 
+// ---- rotazione del documento: tutto ciò che è salvato (snip) resta nelle coordinate originali; solo la visualizzazione ruota
+const rotOf = d => (((d && d.rot) || 0) % 360 + 360) % 360;
+const curRot = () => rotOf(curDoc());
+function ptToView(u, v, R) { return R === 90 ? [1 - v, u] : R === 180 ? [1 - u, 1 - v] : R === 270 ? [v, 1 - u] : [u, v]; }
+function ptToBase(u, v, R) { return R === 90 ? [v, 1 - u] : R === 180 ? [1 - u, 1 - v] : R === 270 ? [1 - v, u] : [u, v]; }
+function rectMap(r, R, fn) {
+  const a = fn(r.u1, r.v1, R), b = fn(r.u2, r.v2, R);
+  return { u1: Math.min(a[0], b[0]), v1: Math.min(a[1], b[1]), u2: Math.max(a[0], b[0]), v2: Math.max(a[1], b[1]) };
+}
+const rowView = r => rectMap(r, curRot(), ptToView);
+const rectToBase = (f, R) => rectMap(f, R, ptToBase);
+
 async function nativeItems(docId, pdf, n) {
   const c = (state.native[docId] = state.native[docId] || {});
   if (c[n]) return c[n];
   const page = await pdf.getPage(n);
-  const vp = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: 1, rotation: (page.rotate + rotOf(docById(docId))) % 360 });
   c[n] = itemsFromContent(await page.getTextContent(), vp);
   return c[n];
 }
@@ -494,7 +508,7 @@ async function analyzeDoc(doc, pdf) {
 }
 
 const pagesMissing = doc => (doc.noText || []).filter(p => !(doc.ocr && doc.ocr.pages && doc.ocr.pages.includes(p)));
-const docsNeedingOcr = () => state.index.docs.filter(d => pagesMissing(d).length > 0 && !state.ocrDismissed.has(d.id));
+const docsNeedingOcr = () => state.index.docs.filter(d => (pagesMissing(d).length > 0 || d.ocrReset) && !state.ocrDismissed.has(d.id));
 
 function updateOcrBanner() {
   const list = docsNeedingOcr();
@@ -503,7 +517,8 @@ function updateOcrBanner() {
   b.hidden = false;
   if (list.length === 1) {
     const d = list[0], n = pagesMissing(d).length;
-    $("ocrtext").textContent = `⚠ «${d.name}»: ${n === d.pages ? "nessuna pagina ha testo leggibile" : n + " pagine senza testo leggibile"} (probabile scansione). Senza OCR non posso leggere i valori né cercare nel testo.`;
+    if (d.ocrReset) $("ocrtext").textContent = `↻ «${d.name}» è stato ruotato: l'OCR fatto prima non vale più. Vuoi rifarlo?`;
+    else $("ocrtext").textContent = `⚠ «${d.name}»: ${n === d.pages ? "nessuna pagina ha testo leggibile" : n + " pagine senza testo leggibile"} (probabile scansione). Senza OCR non posso leggere i valori né cercare nel testo.`;
   } else {
     $("ocrtext").textContent = `⚠ ${list.length} documenti sembrano scansioni (pagine senza testo leggibile). Senza OCR non posso leggere i valori né cercare nel testo.`;
   }
@@ -511,7 +526,7 @@ function updateOcrBanner() {
 
 async function runBannerOcr() {
   const list = docsNeedingOcr();
-  for (const d of list) await runOcr(d, "missing", 1);
+  for (const d of list) await runOcr(d, d.ocrReset ? "was" : "missing", 1);
 }
 
 function updateOcrInfo() {
@@ -523,6 +538,7 @@ function pagesForScope(doc, scope, cur) {
   const all = Array.from({ length: doc.pages }, (_, i) => i + 1);
   if (scope === "current") return [cur];
   if (scope === "all") return all;
+  if (scope === "was") { const w = (doc.ocrWas || []).filter(p => p <= doc.pages); if (w.length) return w; }
   const miss = pagesMissing(doc);
   return miss.length ? miss : [];
 }
@@ -557,14 +573,16 @@ async function runOcr(doc, scope, curPage) {
       const ctx = cv.getContext("2d");
       if (pdf) {
         const page = await pdf.getPage(n);
-        const vp = page.getViewport({ scale: OCR_SCALE });
+        const vp = page.getViewport({ scale: OCR_SCALE, rotation: (page.rotate + rotOf(doc)) % 360 });
         cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
         ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
         await page.render({ canvasContext: ctx, viewport: vp }).promise;
       } else {
-        cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+        const R = rotOf(doc), sw = R % 180 !== 0;
+        cv.width = sw ? img.naturalHeight : img.naturalWidth; cv.height = sw ? img.naturalWidth : img.naturalHeight;
         ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
-        ctx.drawImage(img, 0, 0);
+        ctx.translate(cv.width / 2, cv.height / 2); ctx.rotate(R * Math.PI / 180);
+        ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
       }
       const { data } = await worker.recognize(cv);
       const W = cv.width, H = cv.height;
@@ -573,6 +591,7 @@ async function runOcr(doc, scope, curPage) {
         .map(w => ({ s: w.text.trim(), u1: w.bbox.x0 / W, v1: w.bbox.y0 / H, u2: w.bbox.x1 / W, v2: w.bbox.y1 / H }));
     }
     setStatus("Salvo il testo letto nel file Excel…");
+    delete doc.ocrReset; delete doc.ocrWas;
     await saveOcr(doc);
     state.ocrDismissed.delete(doc.id);
     refreshAll();
@@ -982,6 +1001,37 @@ async function downloadAnnotated(d) {
 }
 
 
+async function rotateDoc(delta) {
+  const d = curDoc();
+  if (!d) { setStatus("Apri prima un documento.", "err"); return; }
+  if (state.busy) { setStatus("Attendi la fine dell'operazione in corso.", "err"); return; }
+  state.busy = true;
+  try {
+    closePops();
+    d.rot = ((rotOf(d) + delta) % 360 + 360) % 360;
+    delete state.native[d.id];
+    const had = !!(d.ocr && d.ocr.pages && d.ocr.pages.length);
+    if (had) {
+      const old = d.ocr.parts || [];
+      d.ocrWas = d.ocr.pages.slice(); d.ocrReset = true; d.ocr = null;
+      state.ocr[d.id] = {};
+      await deleteParts(old).catch(() => {});
+    } else if (state.ocr[d.id]) state.ocr[d.id] = {};
+    await saveIndex();
+    state.ocrDismissed.delete(d.id);
+    state.focusId = null; state.searchMarks = [];
+    await renderPage();
+    $("viewer").scrollTop = 0; $("viewer").scrollLeft = 0;
+    updateOcrBanner();
+    setStatus(`Documento ruotato di ${d.rot}°.` + (had ? " L'OCR fatto prima non è più valido: ti propongo di rifarlo." : ""), "ok");
+  } catch (e) {
+    console.error(e);
+    setStatus("Errore: " + (e.message || e), "err");
+  } finally {
+    state.busy = false;
+  }
+}
+
 // =====================================================================
 //  Esporta tutto: zip con originali, documenti con gli snip e tabella
 // =====================================================================
@@ -1115,26 +1165,33 @@ async function renderPage() {
 
   if (state.pdf) {
     const page = await state.pdf.getPage(state.page);
-    const v1 = page.getViewport({ scale: 1 });
+    const rot = (page.rotate + curRot()) % 360;
+    const v1 = page.getViewport({ scale: 1, rotation: rot });
     state.scale = fitWidth() / v1.width * state.zoom;
-    const viewport = page.getViewport({ scale: state.scale });
+    const viewport = page.getViewport({ scale: state.scale, rotation: rot });
     state.viewW = viewport.width; state.viewH = viewport.height;
     canvas.width = Math.floor(viewport.width * dpr);
     canvas.height = Math.floor(viewport.height * dpr);
     canvas.style.width = viewport.width + "px";
     canvas.style.height = viewport.height + "px";
-    await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: state.scale * dpr }) }).promise;
+    await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: state.scale * dpr, rotation: rot }) }).promise;
     await nativeItems(d.id, state.pdf, state.page);
   } else if (state.image) {
     const base = fitWidth() * state.zoom;
     const w = Math.round(base);
-    const hh = Math.round(base * state.image.naturalHeight / state.image.naturalWidth);
+    const R = curRot(), sideways = R % 180 !== 0;
+    const iw = sideways ? state.image.naturalHeight : state.image.naturalWidth, ih = sideways ? state.image.naturalWidth : state.image.naturalHeight;
+    const hh = Math.round(base * ih / iw);
     state.viewW = w; state.viewH = hh;
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(hh * dpr);
     canvas.style.width = w + "px";
     canvas.style.height = hh + "px";
-    ctx.drawImage(state.image, 0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(R * Math.PI / 180);
+    ctx.drawImage(state.image, -(sideways ? canvas.height : canvas.width) / 2, -(sideways ? canvas.width : canvas.height) / 2, sideways ? canvas.height : canvas.width, sideways ? canvas.width : canvas.height);
+    ctx.restore();
   }
   if (d) {
     const it = effItems(d.id, state.page);
@@ -1221,7 +1278,8 @@ function drawMarks() {
   hideHoverX();
   if (!state.docId) return;
   const W = state.viewW, H = state.viewH;
-  const add = (r, cls, label) => {
+  const add = (r0, cls, label, isBase) => {
+    const r = isBase ? rowView(r0) : r0;
     const el = h("div", { class: "mark " + cls });
     Object.assign(el.style, {
       left: Math.min(r.u1, r.u2) * W + "px", top: Math.min(r.v1, r.v2) * H + "px",
@@ -1236,7 +1294,7 @@ function drawMarks() {
   state.log.filter(r => r.docId === state.docId && r.page === state.page).forEach(r => {
     const isF = r.id === state.focusId;
     const tc = r.type === "SUM SNIP" ? "sum " : r.type === "VALIDATION" ? "val " : r.type === "EXCEPTION" ? "exc " : "";
-    const el = add(r, tc + (isF ? "focus" : (focusing ? "dim" : "")), "#" + r.id);
+    const el = add(r, tc + (isF ? "focus" : (focusing ? "dim" : "")), "#" + r.id, true);
     if (isF && !xDone) {
       // X per eliminare lo snip evidenziato (come il tasto Delete Snip)
       xDone = true;
@@ -1283,7 +1341,8 @@ function setupSelection() {
     let best = null, area = Infinity;
     state.log.forEach(m => {
       if (m.docId !== state.docId || m.page !== state.page || m.id === state.focusId) return;
-      const x1 = Math.min(m.u1, m.u2) * W, x2 = Math.max(m.u1, m.u2) * W, y1 = Math.min(m.v1, m.v2) * H, y2 = Math.max(m.v1, m.v2) * H;
+      const g = rowView(m);
+      const x1 = g.u1 * W, x2 = g.u2 * W, y1 = g.v1 * H, y2 = g.v2 * H;
       if (px < x1 - M || px > x2 + M || py < y1 - M || py > y2 + M) return;
       const a = (x2 - x1) * (y2 - y1);
       if (a < area) { area = a; best = { row: m, x2, y1 }; }
@@ -1323,7 +1382,8 @@ function setupSelection() {
       let hit = null, area = Infinity;
       state.log.forEach(m => {
         if (m.docId !== state.docId || m.page !== state.page) return;
-        const x1 = Math.min(m.u1, m.u2) * p.w, x2 = Math.max(m.u1, m.u2) * p.w, y1 = Math.min(m.v1, m.v2) * p.h, y2 = Math.max(m.v1, m.v2) * p.h;
+        const g = rowView(m);
+        const x1 = g.u1 * p.w, x2 = g.u2 * p.w, y1 = g.v1 * p.h, y2 = g.v2 * p.h;
         if (down.x < x1 || down.x > x2 || down.y < y1 || down.y > y2) return;
         const a = (x2 - x1) * (y2 - y1);
         if (a < area) { area = a; hit = m; }
@@ -1418,6 +1478,8 @@ function askManualText(msg) {
 // =====================================================================
 async function onSnip(f, withCtrl) {
   if (state.busy) return;
+  const fv = f;                       // rettangolo come lo vedi (ruotato)
+  f = rectToBase(fv, curRot());       // rettangolo salvato: coordinate originali del documento
   state.busy = true;
   try {
     if (state.mode === "val" || state.mode === "exc") {
@@ -1442,7 +1504,7 @@ async function onSnip(f, withCtrl) {
       setStatus(`#${id}: ${isV ? "validazione" : "eccezione"} ${extra ? "aggiunta (altro riquadro) alla cella" : "in"} ${addr}.`, "ok");
       return;
     }
-    let { text, source, layer } = await readArea(f);
+    let { text, source, layer } = await readArea(fv);
     if (!text) {
       setStatus("Nessun testo trovato nell'area selezionata.", "err");
       text = await askManualText("Nell'area non c'è testo leggibile. Scrivi il testo da inserire nella cella:");

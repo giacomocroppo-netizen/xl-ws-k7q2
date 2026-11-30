@@ -54,6 +54,8 @@
         size: fs, font, color: rgb(1, 1, 1), rotate: degrees(angle)
       });
     }
+    const R = (((doc.rot || 0) % 360) + 360) % 360;      // il documento ruotato resta ruotato anche nell'esportazione
+    if (R) pages.forEach(p => p.setRotation(degrees((p.getRotation().angle + R) % 360)));
     return pdf.save();
   }
 
